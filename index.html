@@ -1,0 +1,962 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>PDF Flip Book</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <style>
+    :root {
+      --bg:#eef2f7; --paper:#ffffff; --panel:#dce6f0; --sidebar-bg:#f5f8fc;
+      --edge:#b8cce0; --ink:#0d1b2a; --ink-soft:#3a5068;
+      --accent:#1a6fc4; --accent-dk:#135499; --accent-lt:#c8dcf5;
+      --shadow:rgba(13,27,42,.10); --shadow-md:rgba(13,27,42,.18); --shadow-lg:rgba(13,27,42,.30);
+      --radius:8px; --sidebar-w:200px;
+    }
+    *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+    html{font-size:17px}
+    body{font-family:'Segoe UI',Arial,sans-serif;background:var(--bg);color:var(--ink);height:100dvh;display:flex;flex-direction:column;overflow:hidden}
+
+    /* HEADER */
+    header{height:62px;background:var(--paper);border-bottom:3px solid var(--accent);box-shadow:0 2px 10px var(--shadow);display:flex;align-items:center;padding:0 1.5rem;gap:1rem;flex-shrink:0;z-index:200}
+    .brand{display:flex;align-items:center;gap:.65rem}
+    .brand svg{width:34px;height:34px;fill:var(--accent);flex-shrink:0}
+    .brand h1{font-size:1.4rem;font-weight:700;color:var(--ink);white-space:nowrap}
+    .brand h1 span{color:var(--accent)}
+
+    /* LAYOUT */
+    #app-body{flex:1;display:flex;overflow:hidden;position:relative}
+
+    /* SIDEBAR */
+    #sidebar{width:var(--sidebar-w);background:var(--sidebar-bg);border-right:2px solid var(--edge);display:flex;flex-direction:column;flex-shrink:0;transition:width .32s cubic-bezier(.4,0,.2,1),opacity .25s;overflow:hidden;z-index:100}
+    #sidebar.collapsed{width:0;border-right-width:0;opacity:0;pointer-events:none}
+    #sidebar-header{display:flex;align-items:center;padding:.8rem 1rem;border-bottom:1px solid var(--edge);background:var(--panel);flex-shrink:0}
+    #sidebar-header span{font-size:1rem;font-weight:700;color:var(--ink);white-space:nowrap}
+    #thumb-list{flex:1;overflow-y:auto;overflow-x:hidden;padding:.75rem .55rem;display:flex;flex-direction:column;gap:.6rem;scrollbar-width:thin;scrollbar-color:var(--edge) transparent}
+    .thumb-item{display:flex;flex-direction:column;align-items:center;gap:.3rem;cursor:pointer;padding:.4rem .3rem .45rem;border-radius:var(--radius);border:2px solid transparent;transition:border-color .18s,background .18s,transform .18s;background:var(--paper);box-shadow:0 1px 4px var(--shadow)}
+    .thumb-item:hover{background:var(--accent-lt);transform:scale(1.04)}
+    .thumb-item.active{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-lt)}
+    .thumb-item canvas{width:100%;height:auto;display:block;border-radius:3px}
+    .thumb-item .thumb-label{font-size:.8rem;font-weight:700;color:var(--ink-soft);white-space:nowrap}
+    .thumb-item.active .thumb-label{color:var(--accent)}
+    .thumb-skeleton{width:100%;aspect-ratio:.707/1;background:linear-gradient(90deg,var(--panel) 25%,var(--edge) 50%,var(--panel) 75%);background-size:200% 100%;animation:shimmer 1.4s infinite;border-radius:3px}
+    @keyframes shimmer{to{background-position:-200% 0}}
+
+    /* SIDEBAR TOGGLE - sits in toolbar row, not overlapping content */
+    #sidebar-toggle{background:var(--panel);color:var(--ink);border:2px solid var(--edge);border-radius:var(--radius);width:36px;height:36px;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:background .2s,border-color .2s;flex-shrink:0}
+    #sidebar-toggle:hover{background:var(--accent-lt);border-color:var(--accent)}
+    #sidebar-toggle svg{transition:transform .32s;flex-shrink:0}
+    body.sidebar-open #sidebar-toggle svg{transform:rotate(180deg)}
+
+    /* CONTENT */
+    #content{flex:1;display:flex;flex-direction:column;overflow:hidden;position:relative}
+
+    /* TOOLBAR */
+    #toolbar{min-height:54px;background:var(--paper);border-bottom:1px solid var(--edge);display:flex;align-items:center;padding:0 1.1rem;gap:.55rem;flex-shrink:0;flex-wrap:wrap;box-shadow:0 1px 6px var(--shadow)}
+    .toolbar-group{display:flex;align-items:center;gap:.4rem}
+    .toolbar-sep{width:1px;height:28px;background:var(--edge);flex-shrink:0}
+    .toolbar-label{font-size:.85rem;font-weight:600;color:var(--ink-soft);white-space:nowrap}
+    .icon-btn{background:var(--panel);border:2px solid var(--edge);border-radius:var(--radius);width:38px;height:38px;display:flex;align-items:center;justify-content:center;cursor:pointer;color:var(--ink);transition:background .18s,border-color .18s,transform .12s;flex-shrink:0}
+    .icon-btn:hover{background:var(--accent-lt);border-color:var(--accent)}
+    .icon-btn:active{transform:scale(.92)}
+    .icon-btn:disabled{opacity:.35;cursor:default;pointer-events:none}
+    .icon-btn:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+    .text-btn{display:inline-flex;align-items:center;gap:.35rem;padding:.42rem .85rem;border-radius:var(--radius);border:2px solid var(--edge);background:var(--panel);font-size:.88rem;font-weight:600;color:var(--ink);cursor:pointer;transition:background .18s,border-color .18s;white-space:nowrap;text-decoration:none}
+    .text-btn:hover{background:var(--accent-lt);border-color:var(--accent);color:var(--accent-dk)}
+    .text-btn:disabled{opacity:.35;cursor:default;pointer-events:none}
+    #zoom-value{min-width:50px;text-align:center;font-size:.92rem;font-weight:700;color:var(--ink)}
+    #toolbar-page-info{font-size:.92rem;font-weight:700;color:var(--ink);white-space:nowrap}
+
+    /* VIEWPORT */
+    #book-viewport{flex:1;overflow:auto;display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-start;padding:1.2rem 1.5rem 2rem 1.5rem;scrollbar-width:thin;scrollbar-color:var(--edge) transparent}
+    #book-wrap{display:flex;flex-direction:column;align-items:center;gap:1rem;min-width:100%;width:max-content}
+
+    /* BOOK */
+    #book-stage{position:relative}
+    #book-stage::after{content:'';position:absolute;bottom:-16px;left:6%;width:88%;height:20px;background:radial-gradient(ellipse at center,var(--shadow-md) 0%,transparent 72%);pointer-events:none}
+    .page-spread{display:grid;grid-template-columns:1fr 1fr;border-radius:var(--radius) var(--radius) 3px 3px;box-shadow:0 8px 40px var(--shadow-lg),0 2px 8px var(--shadow);overflow:hidden;background:var(--paper);position:relative;width:100%}
+    .page-spread::before{content:'';position:absolute;left:calc(50% - 3px);top:0;bottom:0;width:6px;background:linear-gradient(to right,rgba(0,0,0,.10),rgba(0,0,0,.03) 40%,rgba(0,0,0,.07));z-index:5;pointer-events:none}
+    .page-left,.page-right{position:relative;display:flex;align-items:center;justify-content:center;background:var(--paper);overflow:hidden;height:100%}
+    .page-left{border-right:1px solid var(--edge);box-shadow:inset -6px 0 18px rgba(0,0,0,.05)}
+    .page-canvas-wrap{width:100%;height:100%;display:flex;align-items:center;justify-content:center;overflow:hidden}
+    .page-canvas-wrap canvas{display:block;width:100%;height:100%;object-fit:contain}
+    .page-placeholder{width:100%;height:100%;display:flex;align-items:center;justify-content:center;color:var(--edge)}
+    .page-num{position:absolute;bottom:.55rem;font-size:.82rem;font-weight:700;color:var(--ink-soft);opacity:.6;pointer-events:none}
+    .page-left .page-num{left:.8rem}
+    .page-right .page-num{right:.8rem}
+
+    /* FLIP - single page turns */
+    /* Forward: right page lifts and turns (next page comes from right side) */
+    @keyframes flipFwdR{
+      0%  {transform:perspective(1400px) rotateY(0deg);   z-index:10; transform-origin:left center}
+      100%{transform:perspective(1400px) rotateY(-160deg);z-index:10; transform-origin:left center}
+    }
+    /* Backward: left page lifts and turns (going back, left page flips right) */
+    @keyframes flipBckL{
+      0%  {transform:perspective(1400px) rotateY(0deg);  z-index:10; transform-origin:right center}
+      100%{transform:perspective(1400px) rotateY(160deg);z-index:10; transform-origin:right center}
+    }
+    .flip-fwd-r{animation:flipFwdR .45s cubic-bezier(.4,0,.2,1) both}
+    .flip-bck-l{animation:flipBckL .45s cubic-bezier(.4,0,.2,1) both}
+
+    /* NAV */
+    #nav-bar{display:flex;align-items:center;gap:.8rem;background:var(--paper);border:2px solid var(--edge);border-radius:50px;padding:.5rem 1.4rem;box-shadow:0 2px 10px var(--shadow)}
+    #page-indicator{font-size:.95rem;font-weight:700;color:var(--ink);min-width:90px;text-align:center}
+
+    /* PROGRESS */
+    #progress-wrap{width:100%;height:4px;background:var(--edge);border-radius:2px;overflow:hidden;max-width:900px}
+    #progress-bar{height:100%;background:var(--accent);border-radius:2px;transition:width .4s ease}
+
+    /* KBD */
+    #kbd-hint{font-size:.82rem;color:var(--ink-soft);opacity:.7;text-align:center}
+    kbd{display:inline-block;padding:1px 6px;border:2px solid var(--edge);border-radius:4px;background:var(--panel);font-family:'Courier New',monospace;font-size:.78rem;font-weight:700;color:var(--ink)}
+
+    /* LOADING */
+    #loading-overlay{position:fixed;inset:0;background:rgba(238,242,247,.93);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1.1rem;z-index:9999;backdrop-filter:blur(4px);transition:opacity .4s}
+    #loading-overlay.hidden{opacity:0;pointer-events:none}
+    .spinner{width:52px;height:52px;border:4px solid var(--edge);border-top-color:var(--accent);border-radius:50%;animation:spin .8s linear infinite}
+    @keyframes spin{to{transform:rotate(360deg)}}
+    #loading-msg{font-size:1.05rem;font-weight:600;color:var(--ink)}
+
+    /* EMPTY */
+    #empty-state{display:none;flex-direction:column;align-items:center;justify-content:center;gap:1rem;padding:4rem 2rem;text-align:center;color:var(--ink-soft)}
+    #empty-state.show{display:flex}
+    #empty-state h2{font-size:1.4rem;font-weight:700}
+    #empty-state p{font-size:1rem;max-width:38ch;line-height:1.7}
+
+    /* TOAST */
+    #toast{position:fixed;bottom:1.8rem;left:50%;transform:translateX(-50%) translateY(4rem);background:var(--accent);color:#fff;padding:.65rem 1.5rem;border-radius:50px;font-size:.9rem;font-weight:600;box-shadow:0 4px 20px var(--shadow-lg);z-index:9000;transition:transform .4s cubic-bezier(.4,0,.2,1),opacity .4s;opacity:0;white-space:nowrap}
+    #toast.show{transform:translateX(-50%) translateY(0);opacity:1}
+
+
+    /* FULLSCREEN OVERLAY */
+    #fs-overlay {
+      display:none; position:fixed; inset:0; z-index:5000;
+      background:#0d1b2a;
+      flex-direction:column; align-items:center; justify-content:flex-start;
+      gap:0;
+    }
+    #fs-overlay.active { display:flex; }
+
+    /* Fullscreen top bar */
+    #fs-topbar {
+      width:100%; display:flex; align-items:center; justify-content:space-between;
+      padding:.5rem 1rem; gap:.6rem; flex-shrink:0;
+      background:rgba(0,0,0,.35); border-bottom:1px solid rgba(255,255,255,.1);
+      flex-wrap:wrap;
+    }
+    #fs-topbar .fs-group { display:flex; align-items:center; gap:.4rem; }
+    #fs-topbar .icon-btn {
+      background:rgba(255,255,255,.12); border:1px solid rgba(255,255,255,.22);
+      color:#fff; width:34px; height:34px;
+    }
+    #fs-topbar .icon-btn:hover { background:rgba(255,255,255,.28); border-color:#fff; }
+    #fs-topbar .icon-btn:disabled { opacity:.3; pointer-events:none; }
+    #fs-zoom-value { min-width:46px; text-align:center; font-size:.88rem; font-weight:700; color:#fff; }
+    #fs-page-indicator { font-size:.92rem; font-weight:700; color:#fff; min-width:90px; text-align:center; }
+    #fs-close-btn {
+      background:rgba(255,60,60,.25); border:1px solid rgba(255,100,100,.4);
+      color:#fff; border-radius:var(--radius); width:34px; height:34px;
+      display:flex; align-items:center; justify-content:center;
+      cursor:pointer; font-size:1.1rem; transition:background .2s; flex-shrink:0;
+    }
+    #fs-close-btn:hover { background:rgba(220,40,40,.6); }
+
+    /* Scrollable book area inside fullscreen */
+    #fs-book-viewport {
+      flex:1; width:100%; overflow:auto;
+      display:flex; align-items:flex-start; justify-content:flex-start;
+      padding:1.5rem;
+      scrollbar-width:thin; scrollbar-color:rgba(255,255,255,.2) transparent;
+    }
+    #fs-book-wrap {
+      display:flex; flex-direction:column; align-items:center; gap:.8rem;
+      min-width:100%; width:max-content;
+    }
+    #fs-book-stage { position:relative; cursor:default; }
+    #fs-book-stage .page-spread { box-shadow:0 12px 60px rgba(0,0,0,.7); }
+
+    #fs-nav {
+      display:flex; align-items:center; gap:.6rem;
+      background:rgba(255,255,255,.1); border:1px solid rgba(255,255,255,.15);
+      border-radius:50px; padding:.4rem 1rem; flex-shrink:0;
+    }
+    #fs-nav .icon-btn {
+      background:rgba(255,255,255,.12); border-color:rgba(255,255,255,.25); color:#fff;
+      width:34px; height:34px;
+    }
+    #fs-nav .icon-btn:hover { background:rgba(255,255,255,.25); border-color:#fff; }
+    #fs-nav .icon-btn:disabled { opacity:.3; pointer-events:none; }
+    #fs-hint { font-size:.75rem; color:rgba(255,255,255,.35); padding-bottom:.5rem; }
+
+    @media(max-width:700px){
+      :root{--sidebar-w:155px}
+      header{padding:0 1rem}
+      #toolbar{gap:.35rem;padding:0 .6rem}
+      .toolbar-label{display:none}
+      #book-viewport{padding:1rem .5rem 2rem}
+    }
+  </style>
+</head>
+<body class="sidebar-open">
+
+<div id="loading-overlay" role="status" aria-live="polite">
+  <div class="spinner" aria-hidden="true"></div>
+  <div id="loading-msg">PDFs werden geladen &hellip;</div>
+</div>
+
+<header>
+  <div class="brand">
+    <svg viewBox="0 0 32 32" aria-hidden="true">
+      <path d="M4 4h11v24H4z" opacity=".35"/>
+      <path d="M15 4h13v24H15z"/>
+      <path d="M14 6v20" stroke="white" stroke-width="1.5" fill="none"/>
+      <rect x="17" y="8"  width="8" height="1.5" rx=".75" fill="white" opacity=".85"/>
+      <rect x="17" y="12" width="6" height="1.5" rx=".75" fill="white" opacity=".85"/>
+      <rect x="17" y="16" width="7" height="1.5" rx=".75" fill="white" opacity=".85"/>
+    </svg>
+    <h1>PDF <span>Flip Book</span></h1>
+  </div>
+</header>
+
+<div id="app-body">
+  <aside id="sidebar" aria-label="Seitenu&#776;bersicht">
+    <div id="sidebar-header"><span>&#128196; Seiten</span></div>
+    <div id="thumb-list" role="list" aria-label="Miniaturansichten"></div>
+  </aside>
+
+  <div id="content">
+    <div id="toolbar" role="toolbar" aria-label="Werkzeuge">
+
+      <button id="sidebar-toggle" aria-label="Seitenleiste ein-/ausblenden" title="Seitenleiste ein-/ausblenden">
+        <svg width="14" height="14" viewBox="0 0 20 20" fill="currentColor">
+          <path fill-rule="evenodd" d="M12.707 5.293a1 1 0 010 1.414L9.414 10l3.293 3.293a1 1 0 01-1.414 1.414l-4-4a1 1 0 010-1.414l4-4a1 1 0 011.414 0z"/>
+        </svg>
+      </button>
+      <div class="toolbar-sep"></div>
+
+      <div class="toolbar-group">
+        <span class="toolbar-label">Zoom</span>
+        <button class="icon-btn" id="zoom-out" title="Verkleinern" aria-label="Verkleinern">
+          <svg width="16" height="16" viewBox="0 0 20 20" fill="currentColor">
+            <path fill-rule="evenodd" d="M8 4a4 4 0 100 8 4 4 0 000-8zM2 8a6 6 0 1110.89 3.476l4.817 4.817a1 1 0 01-1.414 1.414l-4.816-4.816A6 6 0 012 8z"/>
+            <rect x="5" y="7.25" width="6" height="1.5" rx=".75" fill="currentColor"/>
+          </svg>
+        </button>
+        <span id="zoom-value" aria-live="polite">100%</span>
+        <button class="icon-btn" id="zoom-in" title="Vergr&#246;&#223;ern" aria-label="Vergr&#246;&#223;ern">
+          <svg width="16" height="16" viewBox="0 0 20 20" fill="currentColor">
+            <path fill-rule="evenodd" d="M8 4a4 4 0 100 8 4 4 0 000-8zM2 8a6 6 0 1110.89 3.476l4.817 4.817a1 1 0 01-1.414 1.414l-4.816-4.816A6 6 0 012 8z"/>
+            <rect x="7.25" y="5" width="1.5" height="6" rx=".75" fill="currentColor"/>
+            <rect x="5" y="7.25" width="6" height="1.5" rx=".75" fill="currentColor"/>
+          </svg>
+        </button>
+        <button class="icon-btn" id="zoom-reset" title="Zoom zur&#252;cksetzen" aria-label="Zoom zur&#252;cksetzen" style="font-size:.75rem;font-weight:700;width:auto;padding:0 .6rem;">1:1</button>
+      </div>
+
+      <div class="toolbar-sep"></div>
+      <span id="toolbar-page-info">&ndash;</span>
+      <div class="toolbar-sep"></div>
+
+      <div class="toolbar-group">
+        <span class="toolbar-label">Linke Seite</span>
+        <a id="dl-left" class="text-btn" download title="Linkes PDF herunterladen">
+          <svg width="15" height="15" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M3 17a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zm3.293-7.707a1 1 0 011.414 0L9 10.586V3a1 1 0 112 0v7.586l1.293-1.293a1 1 0 111.414 1.414l-3 3a1 1 0 01-1.414 0l-3-3a1 1 0 010-1.414z"/></svg>
+          Download
+        </a>
+        <button id="print-left" class="text-btn" title="Linke Seite drucken">
+          <svg width="15" height="15" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M5 4v3H4a2 2 0 00-2 2v5a2 2 0 002 2h1v2a1 1 0 001 1h8a1 1 0 001-1v-2h1a2 2 0 002-2V9a2 2 0 00-2-2h-1V4a1 1 0 00-1-1H6a1 1 0 00-1 1zm2 0h6v3H7V4zm-1 9v-1a1 1 0 011-1h6a1 1 0 011 1v3H6v-2zm8-5a1 1 0 110 2 1 1 0 010-2z"/></svg>
+          Drucken
+        </button>
+      </div>
+
+      <div class="toolbar-sep"></div>
+
+      <div class="toolbar-group">
+        <span class="toolbar-label">Rechte Seite</span>
+        <a id="dl-right" class="text-btn" download title="Rechtes PDF herunterladen">
+          <svg width="15" height="15" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M3 17a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zm3.293-7.707a1 1 0 011.414 0L9 10.586V3a1 1 0 112 0v7.586l1.293-1.293a1 1 0 111.414 1.414l-3 3a1 1 0 01-1.414 0l-3-3a1 1 0 010-1.414z"/></svg>
+          Download
+        </a>
+        <button id="print-right" class="text-btn" title="Rechte Seite drucken">
+          <svg width="15" height="15" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M5 4v3H4a2 2 0 00-2 2v5a2 2 0 002 2h1v2a1 1 0 001 1h8a1 1 0 001-1v-2h1a2 2 0 002-2V9a2 2 0 00-2-2h-1V4a1 1 0 00-1-1H6a1 1 0 00-1 1zm2 0h6v3H7V4zm-1 9v-1a1 1 0 011-1h6a1 1 0 011 1v3H6v-2zm8-5a1 1 0 110 2 1 1 0 010-2z"/></svg>
+          Drucken
+        </button>
+      </div>
+
+      <div class="toolbar-sep"></div>
+      <div class="toolbar-group">
+        <button class="icon-btn" id="fs-btn" title="Vollbild (F)" aria-label="Vollbildmodus" style="background:var(--accent);border-color:var(--accent);color:#fff;">
+          <svg id="fs-icon-open" width="16" height="16" viewBox="0 0 20 20" fill="currentColor"><path d="M3 4a1 1 0 011-1h4a1 1 0 010 2H5.414l3.293 3.293a1 1 0 01-1.414 1.414L4 6.414V8a1 1 0 01-2 0V4zm14 0a1 1 0 00-1-1h-4a1 1 0 000 2h2.586l-3.293 3.293a1 1 0 001.414 1.414L16 6.414V8a1 1 0 002 0V4zm-14 12a1 1 0 001 1h4a1 1 0 000-2H5.414l3.293-3.293a1 1 0 00-1.414-1.414L4 13.586V12a1 1 0 00-2 0v4zm14 0a1 1 0 01-1 1h-4a1 1 0 010-2h2.586l-3.293-3.293a1 1 0 011.414-1.414L16 13.586V12a1 1 0 012 0v4z"/></svg>
+        </button>
+      </div>
+
+    </div>
+
+    <div id="book-viewport">
+      <div id="book-wrap" style="display:none;">
+
+        <div id="progress-wrap" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+          <div id="progress-bar"></div>
+        </div>
+
+        <div id="book-stage">
+          <div class="page-spread" id="page-spread">
+            <div class="page-left" id="page-left">
+              <div class="page-placeholder"><svg width="40" height="40" fill="none" viewBox="0 0 32 32"><rect x="4" y="2" width="24" height="28" rx="2" stroke="#b8cce0" stroke-width="1.5"/></svg></div>
+            </div>
+            <div class="page-right" id="page-right">
+              <div class="page-placeholder"><svg width="40" height="40" fill="none" viewBox="0 0 32 32"><rect x="4" y="2" width="24" height="28" rx="2" stroke="#b8cce0" stroke-width="1.5"/></svg></div>
+            </div>
+          </div>
+        </div>
+
+        <nav id="nav-bar" aria-label="Seitennavigation">
+          <button class="icon-btn" id="btn-first" title="Erste Seite">
+            <svg width="16" height="16" viewBox="0 0 20 20" fill="currentColor"><path d="M4 5h2v10H4V5zm3.793 4.207l5-5 1.414 1.414L10.414 10l3.793 3.793-1.414 1.414-5-5a1 1 0 010-1.414z"/></svg>
+          </button>
+          <button class="icon-btn" id="btn-prev" title="Zur&#252;ck">
+            <svg width="16" height="16" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M12.707 5.293a1 1 0 010 1.414L9.414 10l3.293 3.293a1 1 0 01-1.414 1.414l-4-4a1 1 0 010-1.414l4-4a1 1 0 011.414 0z"/></svg>
+          </button>
+          <span id="page-indicator">&ndash; / &ndash;</span>
+          <button class="icon-btn" id="btn-next" title="Weiter">
+            <svg width="16" height="16" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M7.293 14.707a1 1 0 010-1.414L10.586 10 7.293 6.707a1 1 0 011.414-1.414l4 4a1 1 0 010 1.414l-4 4a1 1 0 01-1.414 0z"/></svg>
+          </button>
+          <button class="icon-btn" id="btn-last" title="Letzte Seite">
+            <svg width="16" height="16" viewBox="0 0 20 20" fill="currentColor"><path d="M14 5h2v10h-2V5zM6.793 5.293l5 5a1 1 0 010 1.414l-5 5-1.414-1.414L9.586 10 5.379 5.793z"/></svg>
+          </button>
+        </nav>
+
+        <p id="kbd-hint" aria-hidden="true">
+          <kbd>&larr;</kbd> <kbd>&rarr;</kbd> bl&#228;ttern &nbsp;&middot;&nbsp;
+          <kbd>+</kbd> <kbd>&minus;</kbd> zoomen &nbsp;&middot;&nbsp;
+          <kbd>Pos1</kbd> <kbd>Ende</kbd> erste / letzte Seite
+        </p>
+
+      </div>
+
+      <div id="empty-state" role="status">
+        <svg width="64" height="64" viewBox="0 0 60 60" fill="none">
+          <rect x="10" y="6" width="24" height="32" rx="2" fill="#dce6f0"/>
+          <rect x="26" y="6" width="24" height="32" rx="2" fill="#eef2f7" stroke="#b8cce0"/>
+          <path d="M18 16h8M18 21h6" stroke="#1a6fc4" stroke-width="1.5" stroke-linecap="round"/>
+        </svg>
+        <h2>Keine PDFs geladen</h2>
+        <p>Tragen Sie Ihre PDF-URLs im Array <strong>PDF_URLS</strong> direkt im HTML-Code ein und laden Sie die Seite neu.</p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- FULLSCREEN OVERLAY -->
+<div id="fs-overlay" role="dialog" aria-modal="true" aria-label="Vollbildansicht">
+
+  <!-- Top bar: zoom + navigation + close -->
+  <div id="fs-topbar">
+    <!-- Navigation -->
+    <div class="fs-group">
+      <button class="icon-btn" id="fs-btn-first" title="Erste Seite">
+        <svg width="15" height="15" viewBox="0 0 20 20" fill="currentColor"><path d="M4 5h2v10H4V5zm3.793 4.207l5-5 1.414 1.414L10.414 10l3.793 3.793-1.414 1.414-5-5a1 1 0 010-1.414z"/></svg>
+      </button>
+      <button class="icon-btn" id="fs-btn-prev" title="Zurueck">
+        <svg width="15" height="15" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M12.707 5.293a1 1 0 010 1.414L9.414 10l3.293 3.293a1 1 0 01-1.414 1.414l-4-4a1 1 0 010-1.414l4-4a1 1 0 011.414 0z"/></svg>
+      </button>
+      <span id="fs-page-indicator">- / -</span>
+      <button class="icon-btn" id="fs-btn-next" title="Weiter">
+        <svg width="15" height="15" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M7.293 14.707a1 1 0 010-1.414L10.586 10 7.293 6.707a1 1 0 011.414-1.414l4 4a1 1 0 010 1.414l-4 4a1 1 0 01-1.414 0z"/></svg>
+      </button>
+      <button class="icon-btn" id="fs-btn-last" title="Letzte Seite">
+        <svg width="15" height="15" viewBox="0 0 20 20" fill="currentColor"><path d="M14 5h2v10h-2V5zM6.793 5.293l5 5a1 1 0 010 1.414l-5 5-1.414-1.414L9.586 10 5.379 5.793z"/></svg>
+      </button>
+    </div>
+
+    <!-- Zoom -->
+    <div class="fs-group">
+      <button class="icon-btn" id="fs-zoom-out" title="Verkleinern (-)">
+        <svg width="15" height="15" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M8 4a4 4 0 100 8 4 4 0 000-8zM2 8a6 6 0 1110.89 3.476l4.817 4.817a1 1 0 01-1.414 1.414l-4.816-4.816A6 6 0 012 8z"/><rect x="5" y="7.25" width="6" height="1.5" rx=".75" fill="currentColor"/></svg>
+      </button>
+      <span id="fs-zoom-value">100%</span>
+      <button class="icon-btn" id="fs-zoom-in" title="Vergrossern (+)">
+        <svg width="15" height="15" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M8 4a4 4 0 100 8 4 4 0 000-8zM2 8a6 6 0 1110.89 3.476l4.817 4.817a1 1 0 01-1.414 1.414l-4.816-4.816A6 6 0 012 8z"/><rect x="7.25" y="5" width="1.5" height="6" rx=".75" fill="currentColor"/><rect x="5" y="7.25" width="6" height="1.5" rx=".75" fill="currentColor"/></svg>
+      </button>
+      <button class="icon-btn" id="fs-zoom-fit" title="Anpassen" style="font-size:.72rem;font-weight:700;width:auto;padding:0 .5rem;">Fit</button>
+      <button class="icon-btn" id="fs-zoom-100" title="100%" style="font-size:.72rem;font-weight:700;width:auto;padding:0 .5rem;">1:1</button>
+    </div>
+
+    <!-- Close -->
+    <button id="fs-close-btn" title="Vollbild schliessen (ESC)" aria-label="Vollbild schliessen">&#x2715;</button>
+  </div>
+
+  <!-- Scrollable book area -->
+  <div id="fs-book-viewport">
+    <div id="fs-book-wrap">
+      <div id="fs-book-stage">
+        <div class="page-spread" id="fs-page-spread">
+          <div class="page-left"  id="fs-page-left"></div>
+          <div class="page-right" id="fs-page-right"></div>
+        </div>
+      </div>
+      <p id="fs-hint">ESC / X schliessen &nbsp;|&nbsp; Pfeiltasten blaettern &nbsp;|&nbsp; + / - zoomen &nbsp;|&nbsp; Mausrad zoomen</p>
+    </div>
+  </div>
+
+</div>
+
+<div id="toast" role="alert" aria-live="assertive"></div>
+
+<script>
+/* ====================================================================
+   >>>  PDF-SEITEN HIER EINTRAGEN  <<<
+
+   VARIANTE A - Einzelne PDFs (je 1 Seite pro Eintrag):
+     const PDF_URLS = [
+       "https://example.com/seite1.pdf",
+       "https://example.com/seite2.pdf",
+     ];
+
+   VARIANTE B - Ein mehrseitiges PDF (alle Seiten werden geladen):
+     const PDF_URLS = [
+       { url: "https://example.com/dokument.pdf", pages: "all" }
+     ];
+
+   VARIANTE C - Bestimmte Seiten eines PDFs:
+     const PDF_URLS = [
+       { url: "https://example.com/dokument.pdf", pages: "1-5" },
+       { url: "https://example.com/dokument.pdf", pages: "7,9,11" },
+     ];
+
+   VARIANTE D - Gemischt:
+     const PDF_URLS = [
+       { url: "https://example.com/buch.pdf", pages: "all" },
+       "https://example.com/anhang.pdf",
+     ];
+
+   Voraussetzung: Quelle muss CORS erlauben (z.B. GitHub Raw-Links).
+==================================================================== */
+const PDF_URLS = [
+  { url: "https://acoustix-guitar.github.io/pdf-download/blog/Blues-Book.pdf", pages: "all" }
+];
+/* ==================================================================== */
+
+  pdfjsLib.GlobalWorkerOptions.workerSrc =
+    "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+
+  var pages=[], spreadIdx=0, isFlipping=false;
+  var zoomLevel=1.0;      // 1.0 = 100% = real PDF pixel size (72dpi)
+  var fitZoom=1.0;        // zoom factor that fits the viewport ("Anpassen")
+  var ZOOM_STEP=0.15, ZOOM_MIN=0.1, ZOOM_MAX=4.0;
+  var fsActive=false;
+
+  var overlay      = document.getElementById("loading-overlay");
+  var loadingMsg   = document.getElementById("loading-msg");
+  var emptyState   = document.getElementById("empty-state");
+  var bookWrap     = document.getElementById("book-wrap");
+  var bookStage    = document.getElementById("book-stage");
+  var pageSpread   = document.getElementById("page-spread");
+  var pageLeft     = document.getElementById("page-left");
+  var pageRight    = document.getElementById("page-right");
+  var progressBar  = document.getElementById("progress-bar");
+  var progressWrap = document.getElementById("progress-wrap");
+  var pageInd      = document.getElementById("page-indicator");
+  var thumbList    = document.getElementById("thumb-list");
+  var toast        = document.getElementById("toast");
+  var zoomValEl    = document.getElementById("zoom-value");
+  var tbPageInfo   = document.getElementById("toolbar-page-info");
+  var dlLeft       = document.getElementById("dl-left");
+  var dlRight      = document.getElementById("dl-right");
+  var printLeftBtn = document.getElementById("print-left");
+  var printRightBtn= document.getElementById("print-right");
+
+  var toastTimer;
+  function showToast(msg,dur){
+    dur=dur||2800;
+    toast.textContent=msg;
+    toast.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer=setTimeout(function(){toast.classList.remove("show");},dur);
+  }
+  function showLoading(msg){loadingMsg.textContent=msg||"PDFs werden geladen \u2026";overlay.classList.remove("hidden");}
+  function hideLoading(){overlay.classList.add("hidden");}
+
+  // Parse a page spec like "all", "1-5", "2,4,6", "1-3,7,9-11"
+  function parsePageSpec(spec, numPages){
+    if(!spec || spec==="all"){
+      var arr=[];
+      for(var i=1;i<=numPages;i++) arr.push(i);
+      return arr;
+    }
+    var result=[];
+    var parts=String(spec).split(",");
+    for(var pi=0;pi<parts.length;pi++){
+      var part=parts[pi].trim();
+      if(part.indexOf("-")>-1){
+        var range=part.split("-");
+        var from=parseInt(range[0].trim(),10);
+        var to  =parseInt(range[1].trim(),10);
+        for(var n=from;n<=to&&n<=numPages;n++) if(n>=1) result.push(n);
+      } else {
+        var pn=parseInt(part,10);
+        if(pn>=1&&pn<=numPages) result.push(pn);
+      }
+    }
+    return result;
+  }
+
+  // Render one PDF page to {canvas, thumbCanvas}
+  async function renderOnePage(pdfDoc, pageNum, url){
+    var page = await pdfDoc.getPage(pageNum);
+    var vp   = page.getViewport({scale:2.0});
+    var canvas=document.createElement("canvas");
+    canvas.width=vp.width; canvas.height=vp.height;
+    await page.render({canvasContext:canvas.getContext("2d"),viewport:vp}).promise;
+    var tScale=150/vp.width;
+    var tvp=page.getViewport({scale:tScale});
+    var tCanvas=document.createElement("canvas");
+    tCanvas.width=tvp.width; tCanvas.height=tvp.height;
+    await page.render({canvasContext:tCanvas.getContext("2d"),viewport:tvp}).promise;
+    return {canvas:canvas, thumbCanvas:tCanvas, url:url, pageNum:pageNum};
+  }
+
+  // Resolve one PDF_URLS entry into an array of page objects
+  async function resolveEntry(entry, entryIdx, totalEntries){
+    var url   = (typeof entry==="string") ? entry : entry.url;
+    var spec  = (typeof entry==="string") ? "1"   : (entry.pages||"all");
+    loadingMsg.textContent="PDF "+(entryIdx+1)+" von "+totalEntries+" wird geoeffnet...";
+    var pdfDoc = await pdfjsLib.getDocument({url:url.trim(),withCredentials:false}).promise;
+    var numPages = pdfDoc.numPages;
+    var pageNums = parsePageSpec(spec, numPages);
+    var results=[];
+    for(var pi=0;pi<pageNums.length;pi++){
+      loadingMsg.textContent="Seite "+pageNums[pi]+" von "+numPages+" (PDF "+(entryIdx+1)+"/"+totalEntries+")...";
+      try{
+        var obj = await renderOnePage(pdfDoc, pageNums[pi], url);
+        results.push(obj);
+      } catch(e){ console.warn("Seite "+pageNums[pi]+" Fehler:",e); }
+    }
+    return results;
+  }
+
+  async function loadAllPdfs(urls){
+    var valid=urls.filter(function(u){
+      return u && (typeof u==="string" ? u.trim() : u.url && u.url.trim());
+    });
+    if(!valid.length){hideLoading();emptyState.classList.add("show");return;}
+    showLoading();
+    pages=[];
+    buildSkeletonThumbs(1); // show at least one skeleton while loading
+    var totalPages=0;
+    for(var ei=0;ei<valid.length;ei++){
+      try{
+        var entryPages = await resolveEntry(valid[ei], ei, valid.length);
+        for(var pi=0;pi<entryPages.length;pi++) pages.push(entryPages[pi]);
+        totalPages+=entryPages.length;
+        // Update skeleton count as we learn more pages
+        buildSkeletonThumbs(pages.length);
+      } catch(e){
+        console.warn("Eintrag "+(ei+1)+" Fehler:",e);
+      }
+    }
+    if(!pages.length){
+      hideLoading();emptyState.classList.add("show");
+      showToast("\u26a0\ufe0f Keine PDFs geladen. URLs pr\u00fcfen.");return;
+    }
+    spreadIdx=0;
+    buildThumbs();
+    calcFitZoom();
+    zoomLevel = fitZoom;
+    applyZoom();
+    renderSpread(null);
+    emptyState.classList.remove("show");
+    bookWrap.style.display="flex";
+    hideLoading();
+    showToast("\u2713 "+pages.length+" Seite(n) geladen");
+  }
+
+  function buildSkeletonThumbs(count){
+    thumbList.innerHTML="";
+    for(var i=0;i<count;i++){
+      var item=document.createElement("div");
+      item.className="thumb-item";
+      item.innerHTML='<div class="thumb-skeleton"></div><span class="thumb-label">Seite '+(i+1)+'</span>';
+      thumbList.appendChild(item);
+    }
+  }
+
+  function buildThumbs(){
+    thumbList.innerHTML="";
+    pages.forEach(function(p,i){
+      var item=document.createElement("div");
+      item.className="thumb-item";
+      item.setAttribute("role","listitem");
+      item.setAttribute("tabindex","0");
+      item.setAttribute("aria-label","Zu Seite "+(i+1)+" springen");
+      item.appendChild(p.thumbCanvas);
+      var lbl=document.createElement("span");
+      lbl.className="thumb-label";
+      lbl.textContent="Seite "+(i+1);
+      item.appendChild(lbl);
+      (function(idx){
+        item.addEventListener("click",function(){goToPage(idx%2===0?idx:idx-1,null);});
+        item.addEventListener("keydown",function(e){if(e.key==="Enter"||e.key===" ")goToPage(idx%2===0?idx:idx-1,null);});
+      })(i);
+      thumbList.appendChild(item);
+    });
+    updateThumbActive();
+  }
+
+  function updateThumbActive(){
+    document.querySelectorAll(".thumb-item").forEach(function(el,i){
+      el.classList.toggle("active",i===spreadIdx||i===spreadIdx+1);
+    });
+    var active=thumbList.querySelectorAll(".thumb-item")[spreadIdx];
+    if(active) active.scrollIntoView({behavior:"smooth",block:"nearest"});
+  }
+
+  function calcFitZoom(){
+    // Real PDF size = canvas rendered at scale 2.0, so real pt size = canvas.width/2
+    // One page real width in CSS px (at 96dpi screen, 1pt = 96/72 px)
+    var realOneW = (pages[0].canvas.width / 2) * (96/72);
+    var realH    = (pages[0].canvas.height / 2) * (96/72);
+    var spreadRealW = realOneW * 2; // two pages side by side
+    var vp = document.getElementById("book-viewport");
+    var availW = vp.clientWidth  - 40;
+    var availH = vp.clientHeight - 110;
+    var byW = availW / spreadRealW;
+    var byH = availH / realH;
+    fitZoom = Math.min(byW, byH);
+  }
+
+  function applyZoom(){
+    if(!pages.length) return;
+    // Real size of spread in CSS px (canvas rendered at scale 2.0)
+    var realOneW = (pages[0].canvas.width  / 2) * (96/72);
+    var realH    = (pages[0].canvas.height / 2) * (96/72);
+    var spreadRealW = realOneW * 2;
+    var w = Math.round(spreadRealW * zoomLevel);
+    var h = Math.round(realH      * zoomLevel);
+    bookStage.style.width   = w + "px";
+    bookStage.style.height  = h + "px";
+    pageSpread.style.width  = w + "px";
+    pageSpread.style.height = h + "px";
+    var pct = Math.round(zoomLevel * 100);
+    zoomValEl.textContent = pct + "%";
+    document.getElementById("zoom-out").disabled = (zoomLevel <= ZOOM_MIN);
+    document.getElementById("zoom-in").disabled  = (zoomLevel >= ZOOM_MAX);
+  }
+
+  function zoomIn(){zoomLevel=Math.min(ZOOM_MAX,parseFloat((zoomLevel+ZOOM_STEP).toFixed(2)));applyZoom();}
+  function zoomOut(){zoomLevel=Math.max(ZOOM_MIN,parseFloat((zoomLevel-ZOOM_STEP).toFixed(2)));applyZoom();}
+  function zoomReset(){zoomLevel=1.0;applyZoom();}
+  function zoomFit(){calcFitZoom();zoomLevel=fitZoom;applyZoom();}
+
+  document.getElementById("zoom-in").addEventListener("click",zoomIn);
+  document.getElementById("zoom-out").addEventListener("click",zoomOut);
+  document.getElementById("zoom-reset").addEventListener("click",zoomReset);
+
+  var pinchDist=null;
+  bookStage.addEventListener("touchstart",function(e){
+    if(e.touches.length===2)
+      pinchDist=Math.hypot(e.touches[0].clientX-e.touches[1].clientX,e.touches[0].clientY-e.touches[1].clientY);
+  },{passive:true});
+  bookStage.addEventListener("touchmove",function(e){
+    if(e.touches.length===2&&pinchDist!==null){
+      var d=Math.hypot(e.touches[0].clientX-e.touches[1].clientX,e.touches[0].clientY-e.touches[1].clientY);
+      if(d-pinchDist>12){zoomIn();pinchDist=d;}
+      if(pinchDist-d>12){zoomOut();pinchDist=d;}
+    }
+  },{passive:true});
+  bookStage.addEventListener("touchend",function(){pinchDist=null;});
+
+  function updateToolbar(){
+    var li=spreadIdx,ri=spreadIdx+1,tot=pages.length;
+    tbPageInfo.textContent=(ri<tot)?("Seite "+(li+1)+"\u2013"+(ri+1)+" von "+tot):("Seite "+(li+1)+" von "+tot);
+    if(li<tot){
+      dlLeft.href=pages[li].url; dlLeft.download="seite-"+(li+1)+".pdf";
+      dlLeft.style.opacity="1"; dlLeft.style.pointerEvents="";
+      printLeftBtn.disabled=false;
+    } else {
+      dlLeft.removeAttribute("href");
+      dlLeft.style.opacity=".35"; dlLeft.style.pointerEvents="none";
+      printLeftBtn.disabled=true;
+    }
+    if(ri<tot){
+      dlRight.href=pages[ri].url; dlRight.download="seite-"+(ri+1)+".pdf";
+      dlRight.style.opacity="1"; dlRight.style.pointerEvents="";
+      printRightBtn.disabled=false;
+    } else {
+      dlRight.removeAttribute("href");
+      dlRight.style.opacity=".35"; dlRight.style.pointerEvents="none";
+      printRightBtn.disabled=true;
+    }
+  }
+
+  function printPage(idx){
+    if(idx>=pages.length) return;
+    var dataUrl=pages[idx].canvas.toDataURL("image/png");
+    var win=window.open("","_blank");
+    if(!win){showToast("\u26a0\ufe0f Popup blockiert \u2013 bitte erlauben.");return;}
+    win.document.write("<!DOCTYPE html><html><head><title>Seite "+(idx+1)+" drucken<\/title><style>*{margin:0;padding:0}body{display:flex;align-items:center;justify-content:center;min-height:100vh}img{max-width:100%;max-height:100vh;object-fit:contain}@media print{body{display:block}img{width:100%;page-break-after:avoid}}<\/style><\/head><body><img src=\""+dataUrl+"\"/><\/body><\/html>");
+    win.document.close();
+    win.onload=function(){win.focus();win.print();};
+  }
+
+  printLeftBtn.addEventListener("click",function(){printPage(spreadIdx);});
+  printRightBtn.addEventListener("click",function(){printPage(spreadIdx+1);});
+
+  function renderSpread(animate){
+    var li=spreadIdx,ri=spreadIdx+1,tot=pages.length;
+    pageLeft.innerHTML="";
+    if(li<tot){
+      var wl=document.createElement("div"); wl.className="page-canvas-wrap";
+      wl.appendChild(pages[li].canvas); pageLeft.appendChild(wl);
+      var nl=document.createElement("span"); nl.className="page-num"; nl.textContent=li+1;
+      pageLeft.appendChild(nl);
+    } else {
+      pageLeft.innerHTML='<div class="page-placeholder"><svg width="36" height="36" fill="none" viewBox="0 0 32 32"><rect x="4" y="2" width="24" height="28" rx="2" stroke="#b8cce0" stroke-width="1.5"/></svg></div>';
+    }
+    pageRight.innerHTML="";
+    if(ri<tot){
+      var wr=document.createElement("div"); wr.className="page-canvas-wrap";
+      wr.appendChild(pages[ri].canvas); pageRight.appendChild(wr);
+      var nr=document.createElement("span"); nr.className="page-num"; nr.textContent=ri+1;
+      pageRight.appendChild(nr);
+    } else {
+      pageRight.innerHTML='<div class="page-placeholder"><svg width="36" height="36" fill="none" viewBox="0 0 32 32"><rect x="4" y="2" width="24" height="28" rx="2" stroke="#b8cce0" stroke-width="1.5"/></svg></div>';
+    }
+    if(animate==="forward"){
+      // Only the right (new) page flips in
+      pageRight.classList.add("flip-fwd-r");
+      setTimeout(function(){pageRight.classList.remove("flip-fwd-r");isFlipping=false;},480);
+    } else if(animate==="back"){
+      // Only the left (returning) page flips back
+      pageLeft.classList.add("flip-bck-l");
+      setTimeout(function(){pageLeft.classList.remove("flip-bck-l");isFlipping=false;},480);
+    } else {
+      isFlipping=false;
+    }
+    var pct=tot<=1?100:Math.round(Math.min(ri,tot-1)/(tot-1)*100);
+    progressBar.style.width=pct+"%";
+    progressWrap.setAttribute("aria-valuenow",pct);
+    pageInd.textContent=(ri<tot)?(li+1)+"\u2013"+(ri+1)+" / "+tot:(li+1)+" / "+tot;
+    document.getElementById("btn-prev").disabled=(spreadIdx<=0);
+    document.getElementById("btn-first").disabled=(spreadIdx<=0);
+    document.getElementById("btn-next").disabled=(spreadIdx+1>=tot);
+    document.getElementById("btn-last").disabled=(spreadIdx+1>=tot);
+    updateThumbActive();
+    updateToolbar();
+  }
+
+  function goToPage(idx,dir){
+    if(isFlipping||!pages.length) return;
+    var c=Math.max(0,Math.min(idx,pages.length-1));
+    var d=dir||(c>spreadIdx?"forward":"back");
+    if(c===spreadIdx) return;
+    isFlipping=true; spreadIdx=c; renderSpread(d);
+  }
+  function nextPage(){
+    // Move one page forward: right page flips over, new spread = spreadIdx+1
+    if(spreadIdx+1>=pages.length) return;
+    goToPage(spreadIdx+1,"forward");
+  }
+  function prevPage(){
+    // Move one page back: left page flips back, new spread = spreadIdx-1
+    if(spreadIdx<=0) return;
+    goToPage(spreadIdx-1,"back");
+  }
+  function firstPage(){goToPage(0,"back");}
+  function lastPage(){goToPage(pages.length-1,"forward");}
+
+  document.getElementById("btn-next").addEventListener("click",nextPage);
+  document.getElementById("btn-prev").addEventListener("click",prevPage);
+  document.getElementById("btn-first").addEventListener("click",firstPage);
+  document.getElementById("btn-last").addEventListener("click",lastPage);
+
+
+
+  var touchX0=null;
+  bookStage.addEventListener("touchstart",function(e){if(e.touches.length===1) touchX0=e.touches[0].clientX;},{passive:true});
+  bookStage.addEventListener("touchend",function(e){
+    if(touchX0===null||e.touches.length>0) return;
+    var dx=e.changedTouches[0].clientX-touchX0;
+    if(Math.abs(dx)>48){if(dx<0) nextPage(); else prevPage();}
+    touchX0=null;
+  });
+
+  var sidebar=document.getElementById("sidebar");
+  var sidebarToggle=document.getElementById("sidebar-toggle");
+  sidebarToggle.addEventListener("click",function(){
+    var open=document.body.classList.toggle("sidebar-open");
+    sidebar.classList.toggle("collapsed",!open);
+    sidebarToggle.setAttribute("aria-expanded",String(open));
+  });
+
+  window.addEventListener("resize", function(){
+    if(!pages.length) return;
+    var wasFit = Math.abs(zoomLevel - fitZoom) < 0.01;
+    calcFitZoom();
+    if(wasFit){ zoomLevel = fitZoom; }
+    applyZoom();
+    if(fsActive) renderFullscreen();
+  });
+  // -- FULLSCREEN ------------------------------------------------------
+  var fsOverlay    = document.getElementById("fs-overlay");
+  var fsBookVP     = document.getElementById("fs-book-viewport");
+  var fsStage      = document.getElementById("fs-book-stage");
+  var fsSpread     = document.getElementById("fs-page-spread");
+  var fsPageLeft   = document.getElementById("fs-page-left");
+  var fsPageRight  = document.getElementById("fs-page-right");
+  var fsPgInd      = document.getElementById("fs-page-indicator");
+  var fsZoomValEl  = document.getElementById("fs-zoom-value");
+  var fsZoomLevel  = 1.0;  // separate zoom for fullscreen
+  var fsFitZoom    = 1.0;
+  var FS_ZOOM_STEP = 0.15;
+
+  function calcFsFitZoom(){
+    if(!pages.length) return;
+    var srcW = pages[0].canvas.width;
+    var srcH = pages[0].canvas.height;
+    var sw = fsBookVP.clientWidth  - 48;
+    var sh = fsBookVP.clientHeight - 60;
+    fsFitZoom = Math.min(sw / (srcW*2), sh / srcH);
+  }
+
+  function applyFsZoom(){
+    if(!pages.length) return;
+    var srcW = pages[0].canvas.width;
+    var srcH = pages[0].canvas.height;
+    var w = Math.round(srcW * 2 * fsZoomLevel);
+    var h = Math.round(srcH     * fsZoomLevel);
+    fsStage.style.width   = w+"px";
+    fsStage.style.height  = h+"px";
+    fsSpread.style.width  = w+"px";
+    fsSpread.style.height = h+"px";
+    fsZoomValEl.textContent = Math.round(fsZoomLevel*100)+"%";
+    document.getElementById("fs-zoom-out").disabled = (fsZoomLevel<=0.1);
+    document.getElementById("fs-zoom-in").disabled  = (fsZoomLevel>=4.0);
+  }
+
+  function fsZoomIn()  { fsZoomLevel=Math.min(4.0, parseFloat((fsZoomLevel+FS_ZOOM_STEP).toFixed(2))); applyFsZoom(); }
+  function fsZoomOut() { fsZoomLevel=Math.max(0.1, parseFloat((fsZoomLevel-FS_ZOOM_STEP).toFixed(2))); applyFsZoom(); }
+  function fsZoomFit() { calcFsFitZoom(); fsZoomLevel=fsFitZoom; applyFsZoom(); }
+  function fsZoom100() { fsZoomLevel=1.0; applyFsZoom(); }
+
+  document.getElementById("fs-zoom-in") .addEventListener("click", fsZoomIn);
+  document.getElementById("fs-zoom-out").addEventListener("click", fsZoomOut);
+  document.getElementById("fs-zoom-fit").addEventListener("click", fsZoomFit);
+  document.getElementById("fs-zoom-100").addEventListener("click", fsZoom100);
+
+  // Mouse wheel zoom in fullscreen
+  fsBookVP.addEventListener("wheel", function(e){
+    if(e.ctrlKey || e.metaKey || Math.abs(e.deltaY) > 10){
+      e.preventDefault();
+      if(e.deltaY < 0) fsZoomIn(); else fsZoomOut();
+    }
+  }, {passive:false});
+
+  // Pinch zoom in fullscreen
+  var fsPinchDist=null;
+  fsBookVP.addEventListener("touchstart",function(e){
+    if(e.touches.length===2)
+      fsPinchDist=Math.hypot(e.touches[0].clientX-e.touches[1].clientX,e.touches[0].clientY-e.touches[1].clientY);
+  },{passive:true});
+  fsBookVP.addEventListener("touchmove",function(e){
+    if(e.touches.length===2&&fsPinchDist!==null){
+      var d=Math.hypot(e.touches[0].clientX-e.touches[1].clientX,e.touches[0].clientY-e.touches[1].clientY);
+      if(d-fsPinchDist>12){fsZoomIn();fsPinchDist=d;}
+      if(fsPinchDist-d>12){fsZoomOut();fsPinchDist=d;}
+    }
+  },{passive:true});
+  fsBookVP.addEventListener("touchend",function(){fsPinchDist=null;});
+
+  function makeFsPageImg(srcCanvas){
+    var img = document.createElement("img");
+    img.src = srcCanvas.toDataURL("image/png");
+    img.style.cssText = "width:100%;height:100%;object-fit:contain;display:block;";
+    return img;
+  }
+
+  function renderFullscreen(){
+    if(!pages.length) return;
+    var li=spreadIdx, ri=spreadIdx+1, tot=pages.length;
+
+    // Re-apply zoom sizing
+    applyFsZoom();
+
+    fsPageLeft.innerHTML = "";
+    if(li < tot){
+      var wl = document.createElement("div"); wl.className = "page-canvas-wrap";
+      wl.appendChild(makeFsPageImg(pages[li].canvas));
+      fsPageLeft.appendChild(wl);
+    } else { fsPageLeft.innerHTML = '<div class="page-placeholder"></div>'; }
+
+    fsPageRight.innerHTML = "";
+    if(ri < tot){
+      var wr = document.createElement("div"); wr.className = "page-canvas-wrap";
+      wr.appendChild(makeFsPageImg(pages[ri].canvas));
+      fsPageRight.appendChild(wr);
+    } else { fsPageRight.innerHTML = '<div class="page-placeholder"></div>'; }
+
+    fsPgInd.textContent = (ri < tot) ? (li+1)+"-"+(ri+1)+" / "+tot : (li+1)+" / "+tot;
+    document.getElementById("fs-btn-prev").disabled  = (spreadIdx <= 0);
+    document.getElementById("fs-btn-first").disabled = (spreadIdx <= 0);
+    document.getElementById("fs-btn-next").disabled  = (spreadIdx + 1 >= tot);
+    document.getElementById("fs-btn-last").disabled  = (spreadIdx + 1 >= tot);
+  }
+
+  function openFullscreen(){
+    if(!pages.length) return;
+    fsActive = true;
+    fsOverlay.classList.add("active");
+    // Slight delay so overlay is visible and clientWidth is available
+    setTimeout(function(){
+      calcFsFitZoom();
+      fsZoomLevel = fsFitZoom;
+      renderFullscreen();
+    }, 60);
+    document.documentElement.requestFullscreen && document.documentElement.requestFullscreen();
+  }
+
+  function closeFullscreen(){
+    fsActive = false;
+    fsOverlay.classList.remove("active");
+    if(document.fullscreenElement) document.exitFullscreen();
+  }
+
+  document.getElementById("fs-btn").addEventListener("click", openFullscreen);
+  document.getElementById("fs-close-btn").addEventListener("click", closeFullscreen);
+
+  document.getElementById("fs-btn-next").addEventListener("click",  function(){ goToPage(spreadIdx+1,"forward"); renderFullscreen(); });
+  document.getElementById("fs-btn-prev").addEventListener("click",  function(){ goToPage(spreadIdx-1,"back");    renderFullscreen(); });
+  document.getElementById("fs-btn-first").addEventListener("click", function(){ goToPage(0,"back");                 renderFullscreen(); });
+  document.getElementById("fs-btn-last").addEventListener("click",  function(){ goToPage(pages.length-1,"forward"); renderFullscreen(); });
+
+  document.addEventListener("fullscreenchange", function(){
+    if(!document.fullscreenElement && fsActive) closeFullscreen();
+  });
+
+  // -- KEYBOARD: extend with F and ESC for fullscreen -------------------
+  document.addEventListener("keydown",function(e){
+    if(e.target.tagName==="INPUT") return;
+    if(e.key==="f"||e.key==="F"){
+      if(fsActive) closeFullscreen(); else openFullscreen(); return;
+    }
+    if(e.key==="Escape"){ if(fsActive) closeFullscreen(); return; }
+    if(e.key==="ArrowRight"){ if(fsActive){goToPage(spreadIdx+1,"forward");renderFullscreen();}else nextPage(); }
+    if(e.key==="ArrowLeft") { if(fsActive){goToPage(spreadIdx-1,"back");    renderFullscreen();}else prevPage(); }
+    if(fsActive){
+      if(e.key==="+"||e.key==="=") fsZoomIn();
+      if(e.key==="-")              fsZoomOut();
+      if(e.key==="0")              fsZoomFit();
+    } else {
+      if(e.key==="Home") firstPage();
+      if(e.key==="End")  lastPage();
+      if(e.key==="+"||e.key==="=") zoomIn();
+      if(e.key==="-")    zoomOut();
+      if(e.key==="0")    zoomReset();
+    }
+  });
+
+  loadAllPdfs(PDF_URLS);
+</script>
+</body>
+</html>
